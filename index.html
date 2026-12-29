@@ -83,6 +83,9 @@ dialog::backdrop{background:rgba(5,12,20,.55)}
 iframe#rep{width:100%;height:70vh;border:1px solid var(--line);border-radius:10px;background:#fff}
 @media(max-width:600px){main{padding:10px}th,td{padding:8px 6px}}
 #main p.mut:not([id]):not([style]),#main .hero small{display:none}
+.types{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.types div{display:flex;justify-content:space-between;align-items:center;background:var(--soft);border-radius:10px;padding:8px 12px}.types span{color:var(--brand);font-weight:700;font-size:13px}.types b{font-size:18px}
+.dx summary{cursor:pointer;font-weight:600;padding:6px 0}.dx h3{font-size:13px;color:var(--mute);margin:12px 0 6px}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:6px}.chips button{text-align:left;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 10px;cursor:pointer}.chips b{display:block;font-size:13px}.chips span{display:block;color:var(--mute);font-size:12px}
 </style>
 </head>
 <body>
@@ -212,6 +215,8 @@ const shipName=s=>{const v=vById(s.vesselId);return (v?v.name:'Vessel')+(s.voyag
 function activeLine(cid){ // the line where this container is reserved in an open shipment
  for(const s of DB.shipments)if(s.status!=='closed'){const l=s.lines.find(x=>x.cid===cid&&!x.backload);if(l)return{s,l}}return null}
 function certState(k){if(!k.expiry)return '';const n=Math.floor((new Date(k.expiry)-new Date(todayISO()))/864e5);return n<0?'expired':n<=30?'soon':''}
+/* why a container may not be reserved or loaded; '' = it can */
+const blockWhy=k=>certState(k)==='expired'?'the certificate has expired':k.repair?'it needs fixing':'';
 function photosOf(cid){return [...PHOTOS.values()].filter(p=>p.cid===cid).sort((a,b)=>(a.ts||'').localeCompare(b.ts||''))}
 
 /* ---------- navigation ---------- */
@@ -235,24 +240,25 @@ function rerender(){const y=window.scrollY;paintTabs();const m=$('#main');
 
 /* ---------- Summary ---------- */
 function vDash(){
- const act=DB.containers.filter(k=>!k.cancelled),res=act.filter(k=>activeLine(k.id)),ex=act.filter(k=>certState(k)==='expired'),so=act.filter(k=>certState(k)==='soon');
+ const act=DB.containers.filter(k=>!k.cancelled),res=act.filter(k=>activeLine(k.id)),ex=act.filter(k=>certState(k)==='expired'),fix=act.filter(k=>k.repair),blocked=act.filter(k=>!activeLine(k.id)&&blockWhy(k)),so=act.filter(k=>certState(k)==='soon');
  const open=DB.shipments.filter(s=>s.status!=='closed'),inbox=[...PHOTOS.values()].filter(p=>!p.cid).length;
  const by={};act.forEach(k=>{const t=k.type||'OTHER';by[t]=(by[t]||0)+1});
- return `<div class="grid kpis" style="margin-bottom:16px">
-  <div class="kpi"><b>${act.length}</b><span>Containers registered</span></div>
-  <div class="kpi"><b>${act.length-res.length}</b><span>Available to reserve</span></div>
-  <div class="kpi"><b>${res.length}</b><span>Reserved for open shipments</span></div>
-  <div class="kpi"><b>${open.length}</b><span>Open shipments</span></div>
-  <div class="kpi"><b>${PHOTOS.size}</b><span>Photos kept (${inbox} waiting)</span></div></div>
- <div class="card"><h2>Container types</h2><div class="st">${Object.keys(by).map(t=>`<span class="tag">${esc(t)} · ${by[t]}</span>`).join('')||'<span class="mut">No containers yet.</span>'}</div></div>
- ${ex.length||so.length?`<div class="card"><h2>Certificates</h2>${ex.length?`<p><span class="tag bad">${ex.length} expired</span> ${ex.map(k=>esc(k.serial)).join(', ')}</p>`:''}${so.length?`<p><span class="tag warn">${so.length} expire within 30 days</span> ${so.map(k=>esc(k.serial)+' ('+dmy(k.expiry)+')').join(', ')}</p>`:''}</div>`:''}
- <div class="card"><h2>Open shipments</h2>${open.length?`<div class="tw"><table><thead><tr><th>Vessel</th><th>Loading date</th><th>Containers</th><th></th></tr></thead><tbody>${open.map(s=>`<tr><td><b>${esc(shipName(s))}</b></td><td>${dmy(s.loadDate)||'–'}</td><td>${s.lines.length}</td><td><button class="s" data-a="openship" data-id="${s.id}">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="mut">No open shipment. Register a vessel, then add a shipment under “Vessels & shipments”.</p>'}</div>
- <div class="card"><h2>How it works</h2><ol class="mut" style="margin:0;padding-left:20px"><li><b>Containers</b>: register each container once. They are sent to the Vessel Order Tracker automatically.</li><li><b>Photo inbox</b>: collect the photos sent from the Assistant and attach them to containers.</li><li><b>Vessels & shipments</b>: register a vessel, add a shipment, reserve containers, complete the checklists and print the report.</li></ol></div>`}
+ const types=Object.keys(by).sort((a,b)=>typeRank(a)-typeRank(b)||a.localeCompare(b));
+ const kpi=(n,t)=>`<div class="kpi"><b>${n}</b><span>${t}</span></div>`;
+ /* certificate lists stay folded; inside they are grouped by type, and a tap opens the container */
+ const certs=(list,cls,label)=>list.length?`<details class="dx"><summary><span class="tag ${cls}">${list.length}</span> ${label}</summary>${types.map(t=>{const L=list.filter(k=>(k.type||'OTHER')===t).sort((a,b)=>a.serial.localeCompare(b.serial,undefined,{numeric:true}));
+  return L.length?`<h3>${esc(t)} (${L.length})</h3><div class="chips">${L.map(k=>`<button data-a="editk" data-id="${k.id}"><b>${esc(k.serial)}</b><span>${dmy(k.expiry)}</span></button>`).join('')}</div>`:''}).join('')}</details>`:'';
+ return `<div class="grid kpis" style="margin-bottom:16px">${kpi(act.length,'Containers registered')}${kpi(act.length-res.length-blocked.length,'Available to reserve')}${kpi(blocked.length,'Cannot reserve (expired or needs fixing)')}${kpi(res.length,'Reserved for open shipments')}${kpi(open.length,'Open shipments')}${kpi(PHOTOS.size,`Photos kept (${inbox} waiting)`)}</div>
+ <div class="card"><h2>Container types</h2>${types.length?`<div class="types">${types.map(t=>`<div><span>${esc(t)}</span><b>${by[t]}</b></div>`).join('')}</div>`:'<div class="mut">No containers yet.</div>'}</div>
+ ${ex.length||so.length?`<div class="card"><h2>Certificates</h2>${certs(ex,'bad','expired')}${certs(so,'warn','expiring within 30 days')}</div>`:''}
+ ${fix.length?`<div class="card"><h2>Needs fixing before load out</h2><div class="chips">${fix.map(k=>`<button data-a="editk" data-id="${k.id}"><b>${esc(k.serial)}</b><span>${esc(k.repairNote||k.type||'')}</span></button>`).join('')}</div></div>`:''}
+ <div class="card"><h2>Open shipments</h2>${open.length?`<div class="tw"><table><thead><tr><th>Vessel</th><th>Loading date</th><th>Containers</th><th></th></tr></thead><tbody>${open.map(s=>`<tr><td><b>${esc(shipName(s))}</b></td><td>${dmy(s.loadDate)||'–'}</td><td>${s.lines.length}</td><td><button class="s" data-a="openship" data-id="${s.id}">Open</button></td></tr>`).join('')}</tbody></table></div>`:'<div class="mut">No open shipment. Add one under “Vessels &amp; shipments”.</div>'}</div>
+ <div class="card"><details class="dx"><summary>How it works</summary><ol class="mut"><li><b>Containers</b>: register each container once. They are sent to the Vessel Order Tracker automatically.</li><li><b>Photo inbox</b>: collect the photos sent from the Assistant and attach them to containers.</li><li><b>Vessels &amp; shipments</b>: register a vessel, add a shipment, reserve containers, complete the checklists and print the report.</li></ol></details></div>`}
 
 /* ---------- Containers ---------- */
 function kStatus(k){if(k.cancelled)return '<span class="tag gr">Cancelled</span>';const a=activeLine(k.id);
  const c=certState(k),o=k.own==='RENTAL'&&k.offHire&&k.offHire<todayISO();
- return (a?`<span class="tag">Reserved · ${esc(shipName(a.s))}</span> `:'<span class="tag ok">Available</span> ')+(c==='expired'?'<span class="tag bad">Cert expired</span> ':c==='soon'?'<span class="tag warn">Cert soon</span> ':'')+(o?'<span class="tag warn">Off-hired</span>':'')}
+ return (a?`<span class="tag">Reserved · ${esc(shipName(a.s))}</span> `:blockWhy(k)?'<span class="tag gr">Not available</span> ':'<span class="tag ok">Available</span> ')+(k.repair?`<span class="tag bad" title="${esc(k.repairNote||'')}">Needs fixing</span> `:'')+(c==='expired'?'<span class="tag bad">Cert expired</span> ':c==='soon'?'<span class="tag warn">Cert soon</span> ':'')+(o?'<span class="tag warn">Off-hired</span>':'')}
 /* ---- import container details from a CSV file ---- */
 const KCOLS=[['serial','Container number'],['type','Type'],['unit','Unit'],['l','Length'],['w','Width'],['h','Height'],['tare','Tare KG'],['gross','Gross KG'],['expiry','Certificate expiry'],['issuer','Issuer'],['own','Own or rental'],['coc','COC'],['mpi','MPI'],['onHire','On-hire date'],['offHire','Off-hire date'],['remarks','Remarks']];
 function containerTemplate(){const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+KCOLS.map(c=>c[1]).join(',')+'\r\n'],{type:'text/csv'}));a.download='container-import-template.csv';a.click()}
@@ -287,10 +293,10 @@ function importContainers(){const f=document.createElement('input');f.type='file
 function vCont(){
  let L=DB.containers.slice();const q=ncmp(kQ),qq=kQ.trim().toLowerCase();
  if(kFilter==='cancelled')L=L.filter(k=>k.cancelled);else L=L.filter(k=>!k.cancelled);
- if(kFilter==='avail')L=L.filter(k=>!activeLine(k.id));if(kFilter==='res')L=L.filter(k=>activeLine(k.id));if(kFilter==='cert')L=L.filter(k=>certState(k));
+ if(kFilter==='avail')L=L.filter(k=>!activeLine(k.id)&&!blockWhy(k));if(kFilter==='repair')L=L.filter(k=>k.repair);if(kFilter==='res')L=L.filter(k=>activeLine(k.id));if(kFilter==='cert')L=L.filter(k=>certState(k));
  if(kQ)L=L.filter(k=>ncmp(k.serial).includes(q)||(k.type||'').toLowerCase().includes(qq));
  L.sort((a,b)=>typeRank(a.type)-typeRank(b.type)||a.serial.localeCompare(b.serial));
- const F=[['all','All'],['avail','Available'],['res','Reserved'],['cert','Certificate alert'],['cancelled','Cancelled']];
+ const F=[['all','All'],['avail','Available'],['res','Reserved'],['cert','Certificate alert'],['repair','Needs fixing'],['cancelled','Cancelled']];
  return `<div class="bar"><input type="search" id="kq" placeholder="Search serial number or type" value="${esc(kQ)}"><select id="kf" style="width:auto">${F.map(f=>`<option value="${f[0]}"${kFilter===f[0]?' selected':''}>${f[1]}</option>`).join('')}</select><button class="b" data-a="kimport">⬆ Import</button><button class="b" data-a="ktemplate">⬇ Template</button><button class="b p" data-a="newk">+ Register container</button></div>
  <div class="card" style="padding:0"><div class="tw"><table><thead><tr><th>Serial no.</th><th>Type</th><th>L × W × H</th><th>Container wt</th><th>Gross wt</th><th>Certificate expiry</th><th>Own</th><th>Status</th><th>📷</th><th></th></tr></thead><tbody>
  ${L.map(k=>`<tr class="${k.cancelled?'cx':''}"><td class="n"><span class="ser">${esc(k.serial)}</span>${k.own==='RENTAL'&&k.onHire?`<div class="mut">hire ${dmy(k.onHire)}${k.offHire?' – '+dmy(k.offHire):''}</div>`:''}</td><td>${esc(k.type)}</td><td class="n">${[k.l,k.w,k.h].map(x=>esc(x||'?')).join(' × ')} ${esc(k.unit||'m')}</td><td class="n">${k.tare?fnum(num(k.tare)):'–'}</td><td class="n">${k.gross?fnum(num(k.gross)):'–'}</td><td class="n">${dmy(k.expiry)||'–'}${k.issuer?`<div class="mut">${esc(k.issuer)}</div>`:''}</td><td>${k.own==='RENTAL'?'Rental':'Purchase'}</td><td>${kStatus(k)}</td>
@@ -312,6 +318,8 @@ function kForm(k,pre){
   <div style="display:flex;gap:16px;align-items:end;padding-bottom:6px"><label class="chk"><input type="checkbox" id="kCoc"${k.coc?' checked':''}> COC checked</label><label class="chk"><input type="checkbox" id="kMpi"${k.mpi?' checked':''}> MPI checked</label></div>
  </div>
  <div class="grid g2" id="kHire" ${k.own==='RENTAL'?'':'hidden'} style="margin-top:12px"><label>On-hire date${dIn('kOn',k.onHire)}</label><label>Off-hire date${dIn('kOff',k.offHire)}</label></div>
+ <label class="chk" style="margin-top:12px"><input type="checkbox" id="kFix"${k.repair?' checked':''}> Needs fixing before load out (untick when fixed)</label>
+ <label style="margin-top:8px">What needs fixing<input id="kFixNote" value="${v('repairNote')}"></label>
  <label style="margin-top:12px">Remarks<input id="kRem" value="${v('remarks')}"></label>
  <p class="mut" id="kErr" style="color:var(--bad)"></p>
  <div class="foot"><button type="button" class="b" data-x>Cancel</button><button class="b p">Save container</button></div></form>`);
@@ -319,7 +327,7 @@ function kForm(k,pre){
  $('#kf2').onsubmit=e=>{e.preventDefault();
   const rent=$('#kOwn').value==='RENTAL',serial=UC($('#kSerial').value);if(!serial)return;
   const cand={id:k.id||uid(),cancelled:!!k.cancelled,serial,type:UC($('#kType').value),unit:$('#kUnit').value,l:$('#kL').value.trim(),w:$('#kW').value.trim(),h:$('#kH').value.trim(),tare:$('#kTare').value.trim(),gross:$('#kGross').value.trim(),
-   expiry:dget('kExp'),issuer:$('#kIss').value.trim(),own:$('#kOwn').value,coc:$('#kCoc').checked,mpi:$('#kMpi').checked,onHire:rent?dget('kOn'):'',offHire:rent?dget('kOff'):'',remarks:$('#kRem').value.trim()};
+   expiry:dget('kExp'),issuer:$('#kIss').value.trim(),own:$('#kOwn').value,coc:$('#kCoc').checked,mpi:$('#kMpi').checked,onHire:rent?dget('kOn'):'',offHire:rent?dget('kOff'):'',remarks:$('#kRem').value.trim(),repair:$('#kFix').checked,repairNote:$('#kFix').checked?$('#kFixNote').value.trim():''};
   const bad=hireProblem(DB.containers,cand);if(bad){$('#kErr').textContent=bad;return}
   if(k.id)Object.assign(k,cand);else DB.containers.push(cand);
   save();closeM();toast(k.id?'Container updated':'Container registered');rerender();autoPublish();
@@ -456,17 +464,17 @@ function vShip(){const s=sById(curShip);if(!s){curShip=null;return vVes()}
   <div class="grid kpis"><div class="kpi"><b>${s.lines.length}</b><span>Containers reserved</span></div><div class="kpi"><b>${t.loaded}</b><span>Loaded</span></div><div class="kpi"><b>${t.pass}/${s.lines.length}</b><span>Checks passed</span></div><div class="kpi"><b>${t.fail}</b><span>With a failed check</span></div><div class="kpi"><b>${fnum(t.gross)}</b><span>Gross weight (KG)</span></div><div class="kpi"><b>${t.photos}</b><span>Photos attached</span></div></div></div>
  <div class="bar">${closed?'':`<button class="b p" data-a="reserve">+ Reserve containers</button>`}<span style="flex:1"></span>${closed?`<button class="b" data-a="reopen">Reopen shipment</button>`:`<button class="b" data-a="closeship">Close shipment</button>`}</div>
  <div class="card" style="padding:0"><div class="tw"><table><thead><tr><th>Container</th><th>Type</th><th>Pre-loading</th><th>QA/QC</th><th>Result</th><th>Trailer / seal</th><th>📷</th><th>Loaded</th><th>Backload</th><th></th></tr></thead><tbody>
- ${s.lines.map(l=>{const k=cById(l.cid)||{serial:'?'},r=lineRes(l);return `<tr><td><span class="ser">${esc(k.serial)}</span></td><td>${esc(k.type||'')}</td><td class="n">${r.pre.done}/${r.pre.t}</td><td class="n">${r.qa.done}/${r.qa.t}</td><td>${tagFor(r.all)}</td><td>${esc(l.trailer||'–')} / ${esc(l.seal||'–')}</td><td>${l.photoIds.filter(id=>PHOTOS.has(id)).length}</td><td>${l.loaded?'<span class="tag ok">Yes</span>':'<span class="tag gr">No</span>'}</td><td class="n">${l.backload?`<button class="s" data-a="back-load" data-id="${l.id}">✔ ${dmy(l.backload.date)}</button>`:l.loaded&&!closed?`<button class="s" data-a="back-load" data-id="${l.id}">Backload</button>`:'–'}</td><td class="n"><button class="s p" data-a="line" data-id="${l.id}">Open</button>${closed||l.backload?'':` <button class="s d" data-a="rel" data-id="${l.id}">Release</button>`}</td></tr>`}).join('')}
+ ${s.lines.map(l=>{const k=cById(l.cid)||{serial:'?'},r=lineRes(l);return `<tr><td><span class="ser">${esc(k.serial)}</span>${!closed&&!l.backload&&blockWhy(k)?` <span class="tag bad">${k.repair?'Needs fixing':'Cert expired'}</span>`:''}</td><td>${esc(k.type||'')}</td><td class="n">${r.pre.done}/${r.pre.t}</td><td class="n">${r.qa.done}/${r.qa.t}</td><td>${tagFor(r.all)}</td><td>${esc(l.trailer||'–')} / ${esc(l.seal||'–')}</td><td>${l.photoIds.filter(id=>PHOTOS.has(id)).length}</td><td>${l.loaded?'<span class="tag ok">Yes</span>':'<span class="tag gr">No</span>'}</td><td class="n">${l.backload?`<button class="s" data-a="back-load" data-id="${l.id}">✔ ${dmy(l.backload.date)}</button>`:l.loaded&&!closed?`<button class="s" data-a="back-load" data-id="${l.id}">Backload</button>`:'–'}</td><td class="n"><button class="s p" data-a="line" data-id="${l.id}">Open</button>${closed||l.backload?'':` <button class="s d" data-a="rel" data-id="${l.id}">Release</button>`}</td></tr>`}).join('')}
  </tbody></table></div>${s.lines.length?'':'<div class="empty">No container reserved yet. Press “Reserve containers”.</div>'}</div>`}
 function reserveDlg(){const s=sById(curShip);
- const L=DB.containers.filter(k=>!k.cancelled&&!activeLine(k.id)&&!s.lines.some(l=>l.cid===k.id)).sort((a,b)=>typeRank(a.type)-typeRank(b.type)||a.serial.localeCompare(b.serial));
- modal(`<h2>Reserve containers</h2><p class="mut">Only containers that are not reserved for another open shipment are shown.</p>
+ const L=DB.containers.filter(k=>!k.cancelled&&!activeLine(k.id)&&!blockWhy(k)&&!s.lines.some(l=>l.cid===k.id)).sort((a,b)=>typeRank(a.type)-typeRank(b.type)||a.serial.localeCompare(b.serial));
+ modal(`<h2>Reserve containers</h2><p class="mut">Containers that are already reserved, have an expired certificate or need fixing are not shown.</p>
  <input type="search" id="rq" placeholder="Search"><div class="sel" id="rl">${L.map(k=>{const c=certState(k);return `<label class="chk" data-s="${esc(ncmp(k.serial)+' '+(k.type||'').toLowerCase())}"><input type="checkbox" value="${k.id}"><span><b>${esc(k.serial)}</b> · ${esc(k.type)} ${k.gross?'· '+fnum(num(k.gross))+' KG':''} ${c==='expired'?'<span class="tag bad">Cert expired</span>':c==='soon'?'<span class="tag warn">Cert soon</span>':''}</span></label>`}).join('')||'<p class="mut">No container is available. Register more containers first.</p>'}</div>
  <div class="foot"><button class="b" data-x>Cancel</button><button class="b p" id="rOk">Reserve selected</button></div>`);
  $('#rq').oninput=e=>{const q=ncmp(e.target.value),q2=e.target.value.toLowerCase();$$('#rl label').forEach(l=>l.hidden=!!q&&!l.dataset.s.includes(q)&&!l.dataset.s.includes(q2))};
  $('#rOk').onclick=async()=>{const ids=$$('#rl input:checked').map(x=>x.value);if(!ids.length)return toast('Tick at least one container');
-  const bad=ids.map(cById).filter(k=>certState(k)==='expired');
-  if(bad.length&&!await ask(bad.map(k=>k.serial).join(', ')+' ha'+(bad.length>1?'ve':'s')+' an expired certificate. Reserve anyway?','Reserve'))return;
+  const bad=ids.map(cById).filter(blockWhy);
+  if(bad.length)return toast('Cannot reserve '+bad.map(k=>k.serial+' ('+blockWhy(k)+')').join(', '),6000);
   ids.forEach(id=>{const l=newLine(id);
    // photos already attached to the container become part of this shipment's evidence
    l.photoIds=photosOf(id).filter(p=>p.kind!=='backload').map(p=>p.id);s.lines.push(l)});
@@ -495,7 +503,7 @@ function lineDlg(lid,keep){const a=lineById(lid);if(!a)return;const {s,l}=a,k=cB
  $('#dlgIn').scrollTop=keep?sc:0;
  if(locked)$$('#dlgIn input,#dlgIn textarea').forEach(x=>x.disabled=true);
  const bind=(id,fn)=>{const e=$('#'+id);if(e)e.onchange=()=>{fn(e);save()}};
- bind('lDate',()=>l.loadDate=dget('lDate'));bind('lTime',()=>l.loadTime=tget('lTime'));bind('lTr',e=>l.trailer=UC(e.value));bind('lSeal',e=>l.seal=UC(e.value));bind('lTemp',e=>l.temp=e.value.trim());bind('lLoaded',e=>l.loaded=e.checked);bind('lRem',e=>l.remarks=e.value.trim());
+ bind('lDate',()=>l.loadDate=dget('lDate'));bind('lTime',()=>l.loadTime=tget('lTime'));bind('lTr',e=>l.trailer=UC(e.value));bind('lSeal',e=>l.seal=UC(e.value));bind('lTemp',e=>l.temp=e.value.trim());bind('lLoaded',e=>{if(e.checked&&blockWhy(k)){e.checked=false;toast('Cannot load '+k.serial+': '+blockWhy(k),5000)}l.loaded=e.checked});bind('lRem',e=>l.remarks=e.value.trim());
  $$('#dlgIn .nt').forEach(e=>e.onchange=()=>{l.notes[e.dataset.n]=e.value.trim();save()})}
 function galleryPick(lid){const a=lineById(lid);if(!a)return;const {l}=a,L=photosOf(l.cid).filter(p=>!l.photoIds.includes(p.id));
  modal(`<h2>Add from container photos</h2>${L.length?`<div class="photos">${L.map(p=>`<label class="ph" style="cursor:pointer"><img src="${phURL(p.id)}" data-pid="${p.id}" alt=""><div class="cap">${esc(photoCap(p))}</div><input type="checkbox" value="${p.id}" style="position:absolute;top:6px;left:6px;width:20px;height:20px"></label>`).join('')}</div>`:'<p class="mut">Every photo of this container is already attached.</p>'}
@@ -519,7 +527,8 @@ function backDlg(lid){const a=lineById(lid);if(!a)return;const {l}=a,b=l.backloa
  $('#bkf').onsubmit=e=>{e.preventDefault();const now=lineById(lid);if(!now)return closeM();const date=dget('bkDate');
   if(!date)return $('#bkErr').textContent='Enter the return date as day/month/year.';
   if(now.l.loadDate&&date<now.l.loadDate)return $('#bkErr').textContent='The return date is before the loading date.';
-  now.l.backload={date,cond:$('#bkCond').value,items:$('#bkItems').value.trim(),remarks:$('#bkRem').value.trim()};save();closeM();rerender();toast('Backload saved. The container is available again.')}}
+  now.l.backload={date,cond:$('#bkCond').value,items:$('#bkItems').value.trim(),remarks:$('#bkRem').value.trim()};
+  const kk=cById(now.l.cid),b2=now.l.backload;if(kk&&b2.cond!=='Good'){kk.repair=true;kk.repairNote=[b2.cond,b2.remarks].filter(Boolean).join(': ')}save();closeM();rerender();toast('Backload saved. The container is available again.')}}
 
 /* ---------- shipment report ---------- */
 function dataURL(blob){return new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(blob)})}

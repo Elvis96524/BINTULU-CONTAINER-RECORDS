@@ -1,6 +1,6 @@
 /* Container Records service worker: keeps the app working offline.
    Change VERSION whenever you upload a new index.html so phones pick up the update. */
-const VERSION = 'cr-v6';
+const VERSION = 'cr-v8';
 const FILES = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('cr-') && x !== VERSION).map(x => caches.delete(x)))).then(() => self.clients.claim())); });
