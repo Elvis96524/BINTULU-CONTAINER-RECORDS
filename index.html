@@ -210,7 +210,7 @@ const vById=id=>DB.vessels.find(x=>x.id===id);
 const sById=id=>DB.shipments.find(x=>x.id===id);
 const shipName=s=>{const v=vById(s.vesselId);return (v?v.name:'Vessel')+(s.voyage?' · '+s.voyage:'')};
 function activeLine(cid){ // the line where this container is reserved in an open shipment
- for(const s of DB.shipments)if(s.status!=='closed'){const l=s.lines.find(x=>x.cid===cid);if(l)return{s,l}}return null}
+ for(const s of DB.shipments)if(s.status!=='closed'){const l=s.lines.find(x=>x.cid===cid&&!x.backload);if(l)return{s,l}}return null}
 function certState(k){if(!k.expiry)return '';const n=Math.floor((new Date(k.expiry)-new Date(todayISO()))/864e5);return n<0?'expired':n<=30?'soon':''}
 function photosOf(cid){return [...PHOTOS.values()].filter(p=>p.cid===cid).sort((a,b)=>(a.ts||'').localeCompare(b.ts||''))}
 
@@ -329,7 +329,7 @@ function kPhotos(id){
  modal(`<h2>📷 ${esc(k.serial)}</h2><p class="mut">${L.length} photo(s) kept for this container.</p>
  <div class="photos">${L.map(p=>photoTile(p,true)).join('')||'<p class="mut">No photos yet.</p>'}</div>
  <div class="foot"><button class="b" data-a="addph" data-cid="${id}">+ Add photos</button><button class="b p" data-x>Close</button></div>`)}
-function photoCap(p){return [{loaded:'Loaded',packed:'Packed',item:'Item'}[p.kind]||'Photo',p.box?'Box '+p.box:'',p.item||'',dmyT(p.ts)].filter(Boolean).join(' · ')}
+function photoCap(p){return [{loaded:'Loaded',packed:'Packed',item:'Item',backload:'Backload'}[p.kind]||'Photo',p.box?'Box '+p.box:'',p.item||'',dmyT(p.ts)].filter(Boolean).join(' · ')}
 function photoTile(p,del){return `<div class="ph"><img loading="lazy" src="${phURL(p.id)}" data-pid="${p.id}" data-a="view" data-id="${p.id}" alt=""><div class="cap">${esc(photoCap(p))}</div>${del?`<button class="x" data-a="delph" data-id="${p.id}" title="Delete photo">✕</button>`:''}</div>`}
 
 /* photos */
@@ -338,7 +338,7 @@ async function shrink(file){const bm=await createImageBitmap(file),w=Math.min(12
 let addCtx=null;
 function pickPhotos(ctx){addCtx=ctx;$('#fileIn').click()}
 $('#fileIn').onchange=async e=>{const fs=[...e.target.files];e.target.value='';if(!fs.length||!addCtx)return;const ctx=addCtx;let n=0;
- for(const f of fs){try{const blob=await shrink(f);await attachPhoto({id:uid(),blob,kind:'manual',box:0,cn:'',tk:'',item:'',ts:new Date(f.lastModified||Date.now()).toISOString(),by:'',cid:ctx.cid},ctx.lid);n++}catch(x){toast('Photo failed: '+x.message)}}
+ for(const f of fs){try{const blob=await shrink(f);await attachPhoto({id:uid(),blob,kind:ctx.kind||'manual',box:0,cn:'',tk:'',item:'',ts:new Date(f.lastModified||Date.now()).toISOString(),by:'',cid:ctx.cid},ctx.lid);n++}catch(x){toast('Photo failed: '+x.message)}}
  toast(n+' photo(s) added');refreshOpen()};
 async function attachPhoto(p,lid){p.pending=!!p.blob;PHOTOS.set(p.id,p);
  if(lid){const a=lineById(lid);if(a&&!a.l.photoIds.includes(p.id))a.l.photoIds.push(p.id)}
@@ -347,7 +347,7 @@ async function attachPhoto(p,lid){p.pending=!!p.blob;PHOTOS.set(p.id,p);
 function lineById(lid){for(const s of DB.shipments){const l=s.lines.find(x=>x.id===lid);if(l)return{s,l}}return null}
 async function delPhoto(id){if(!await ask('Delete this photo? It cannot be brought back.','Delete'))return;
  PHOTOS.delete(id);URLS.delete(id);DB.shipments.forEach(s=>s.lines.forEach(l=>{l.photoIds=l.photoIds.filter(x=>x!==id)}));await IDB.pDel(id);dDel('p/'+id+'.bin');save();refreshOpen()}
-function refreshOpen(){if(lineOpen)lineDlg(lineOpen,true);else if($('#dlg').open&&galleryOpen)kPhotos(galleryOpen);rerender()}
+function refreshOpen(){if(backOpen)backPhotos();else if(lineOpen)lineDlg(lineOpen,true);else if($('#dlg').open&&galleryOpen)kPhotos(galleryOpen);rerender()}
 let galleryOpen=null;
 function lightbox(id){const p=PHOTOS.get(id);if(!p)return;modal(`<div id="lb"><img src="${phURL(id)}" data-pid="${id}" alt=""><p class="mut" style="text-align:center">${esc(photoCap(p))}${p.pl?' · '+esc(p.pl):''}</p></div><div class="foot"><button class="b p" data-x>Close</button></div>`,true)}
 
@@ -455,11 +455,11 @@ function vShip(){const s=sById(curShip);if(!s){curShip=null;return vVes()}
   <p class="mut">Loading date ${dmy(s.loadDate)||'–'} · Port ${esc(s.port||'–')}</p>
   <div class="grid kpis"><div class="kpi"><b>${s.lines.length}</b><span>Containers reserved</span></div><div class="kpi"><b>${t.loaded}</b><span>Loaded</span></div><div class="kpi"><b>${t.pass}/${s.lines.length}</b><span>Checks passed</span></div><div class="kpi"><b>${t.fail}</b><span>With a failed check</span></div><div class="kpi"><b>${fnum(t.gross)}</b><span>Gross weight (KG)</span></div><div class="kpi"><b>${t.photos}</b><span>Photos attached</span></div></div></div>
  <div class="bar">${closed?'':`<button class="b p" data-a="reserve">+ Reserve containers</button>`}<span style="flex:1"></span>${closed?`<button class="b" data-a="reopen">Reopen shipment</button>`:`<button class="b" data-a="closeship">Close shipment</button>`}</div>
- <div class="card" style="padding:0"><div class="tw"><table><thead><tr><th>Container</th><th>Type</th><th>Pre-loading</th><th>QA/QC</th><th>Result</th><th>Trailer / seal</th><th>📷</th><th>Loaded</th><th></th></tr></thead><tbody>
- ${s.lines.map(l=>{const k=cById(l.cid)||{serial:'?'},r=lineRes(l);return `<tr><td><span class="ser">${esc(k.serial)}</span></td><td>${esc(k.type||'')}</td><td class="n">${r.pre.done}/${r.pre.t}</td><td class="n">${r.qa.done}/${r.qa.t}</td><td>${tagFor(r.all)}</td><td>${esc(l.trailer||'–')} / ${esc(l.seal||'–')}</td><td>${l.photoIds.filter(id=>PHOTOS.has(id)).length}</td><td>${l.loaded?'<span class="tag ok">Yes</span>':'<span class="tag gr">No</span>'}</td><td class="n"><button class="s p" data-a="line" data-id="${l.id}">Open</button>${closed?'':` <button class="s d" data-a="rel" data-id="${l.id}">Release</button>`}</td></tr>`}).join('')}
+ <div class="card" style="padding:0"><div class="tw"><table><thead><tr><th>Container</th><th>Type</th><th>Pre-loading</th><th>QA/QC</th><th>Result</th><th>Trailer / seal</th><th>📷</th><th>Loaded</th><th>Backload</th><th></th></tr></thead><tbody>
+ ${s.lines.map(l=>{const k=cById(l.cid)||{serial:'?'},r=lineRes(l);return `<tr><td><span class="ser">${esc(k.serial)}</span></td><td>${esc(k.type||'')}</td><td class="n">${r.pre.done}/${r.pre.t}</td><td class="n">${r.qa.done}/${r.qa.t}</td><td>${tagFor(r.all)}</td><td>${esc(l.trailer||'–')} / ${esc(l.seal||'–')}</td><td>${l.photoIds.filter(id=>PHOTOS.has(id)).length}</td><td>${l.loaded?'<span class="tag ok">Yes</span>':'<span class="tag gr">No</span>'}</td><td class="n">${l.backload?`<button class="s" data-a="back-load" data-id="${l.id}">✔ ${dmy(l.backload.date)}</button>`:l.loaded&&!closed?`<button class="s" data-a="back-load" data-id="${l.id}">Backload</button>`:'–'}</td><td class="n"><button class="s p" data-a="line" data-id="${l.id}">Open</button>${closed||l.backload?'':` <button class="s d" data-a="rel" data-id="${l.id}">Release</button>`}</td></tr>`}).join('')}
  </tbody></table></div>${s.lines.length?'':'<div class="empty">No container reserved yet. Press “Reserve containers”.</div>'}</div>`}
 function reserveDlg(){const s=sById(curShip);
- const L=DB.containers.filter(k=>!k.cancelled&&!activeLine(k.id)).sort((a,b)=>typeRank(a.type)-typeRank(b.type)||a.serial.localeCompare(b.serial));
+ const L=DB.containers.filter(k=>!k.cancelled&&!activeLine(k.id)&&!s.lines.some(l=>l.cid===k.id)).sort((a,b)=>typeRank(a.type)-typeRank(b.type)||a.serial.localeCompare(b.serial));
  modal(`<h2>Reserve containers</h2><p class="mut">Only containers that are not reserved for another open shipment are shown.</p>
  <input type="search" id="rq" placeholder="Search"><div class="sel" id="rl">${L.map(k=>{const c=certState(k);return `<label class="chk" data-s="${esc(ncmp(k.serial)+' '+(k.type||'').toLowerCase())}"><input type="checkbox" value="${k.id}"><span><b>${esc(k.serial)}</b> · ${esc(k.type)} ${k.gross?'· '+fnum(num(k.gross))+' KG':''} ${c==='expired'?'<span class="tag bad">Cert expired</span>':c==='soon'?'<span class="tag warn">Cert soon</span>':''}</span></label>`}).join('')||'<p class="mut">No container is available. Register more containers first.</p>'}</div>
  <div class="foot"><button class="b" data-x>Cancel</button><button class="b p" id="rOk">Reserve selected</button></div>`);
@@ -469,7 +469,7 @@ function reserveDlg(){const s=sById(curShip);
   if(bad.length&&!await ask(bad.map(k=>k.serial).join(', ')+' ha'+(bad.length>1?'ve':'s')+' an expired certificate. Reserve anyway?','Reserve'))return;
   ids.forEach(id=>{const l=newLine(id);
    // photos already attached to the container become part of this shipment's evidence
-   l.photoIds=photosOf(id).map(p=>p.id);s.lines.push(l)});
+   l.photoIds=photosOf(id).filter(p=>p.kind!=='backload').map(p=>p.id);s.lines.push(l)});
   save();closeM();toast(ids.length+' container(s) reserved');rerender()}}
 
 /* ---------- container line (loading info, checklists, photos) ---------- */
@@ -501,6 +501,25 @@ function galleryPick(lid){const a=lineById(lid);if(!a)return;const {l}=a,L=photo
  modal(`<h2>Add from container photos</h2>${L.length?`<div class="photos">${L.map(p=>`<label class="ph" style="cursor:pointer"><img src="${phURL(p.id)}" data-pid="${p.id}" alt=""><div class="cap">${esc(photoCap(p))}</div><input type="checkbox" value="${p.id}" style="position:absolute;top:6px;left:6px;width:20px;height:20px"></label>`).join('')}</div>`:'<p class="mut">Every photo of this container is already attached.</p>'}
  <div class="foot"><button class="b" data-x>Cancel</button><button class="b p" id="gOk">Attach selected</button></div>`,true);
  $('#gOk').onclick=()=>{$$('#dlg2In input:checked').forEach(x=>l.photoIds.push(x.value));save();closeM(true);lineDlg(lid,true);rerender()}}
+
+/* ---------- backload: each container comes back on its own ---------- */
+let backOpen=null;
+function backPhotos(){const a=lineById(backOpen),e=$('#bkPh');if(!a||!e)return;
+ e.innerHTML=a.l.photoIds.map(id=>PHOTOS.get(id)).filter(p=>p&&p.kind==='backload').map(p=>photoTile(p,a.s.status!=='closed')).join('')||'<p class="mut">No backload photo yet.</p>'}
+function backDlg(lid){const a=lineById(lid);if(!a)return;const {l}=a,b=l.backload||{},k=cById(l.cid)||{serial:'?'};
+ modal(`<h2>Backload ${esc(k.serial)}</h2><form id="bkf"><div class="grid g2"><label>Return date${dIn('bkDate',b.date||todayISO())}</label>
+ <label>Condition<select id="bkCond">${['Good','Damaged','Needs cleaning'].map(x=>`<option${b.cond===x?' selected':''}>${x}</option>`).join('')}</select></label></div>
+ <label style="margin-top:12px">Cargo returned inside (leave empty if none)<textarea id="bkItems">${esc(b.items||'')}</textarea></label>
+ <label style="margin-top:12px">Remarks<input id="bkRem" value="${esc(b.remarks||'')}"></label>
+ <div class="photos" id="bkPh" style="margin-top:12px"></div>
+ <p><button type="button" class="b" data-a="addph" data-cid="${l.cid}" data-lid="${l.id}" data-kind="backload">+ Add backload photos</button></p>
+ <p class="mut" id="bkErr" style="color:var(--bad)"></p>
+ <div class="foot">${l.backload?`<button type="button" class="b d" data-a="unback" data-id="${l.id}">Undo backload</button>`:''}<button type="button" class="b" data-x>Cancel</button><button class="b p">Save backload</button></div></form>`);
+ backOpen=lid;backPhotos();
+ $('#bkf').onsubmit=e=>{e.preventDefault();const now=lineById(lid);if(!now)return closeM();const date=dget('bkDate');
+  if(!date)return $('#bkErr').textContent='Enter the return date as day/month/year.';
+  if(now.l.loadDate&&date<now.l.loadDate)return $('#bkErr').textContent='The return date is before the loading date.';
+  now.l.backload={date,cond:$('#bkCond').value,items:$('#bkItems').value.trim(),remarks:$('#bkRem').value.trim()};save();closeM();rerender();toast('Backload saved. The container is available again.')}}
 
 /* ---------- shipment report ---------- */
 function dataURL(blob){return new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(blob)})}
@@ -547,6 +566,7 @@ async function buildReport(s){
  ${ks.map(({l,k,r},i)=>`<tr><td>${i+1}</td><td><b>${esc(k.serial)}</b></td><td>${repType(k,l)}</td><td>${k.tare?fnum(num(k.tare)):'–'}</td><td>${k.gross?fnum(num(k.gross)):'–'}</td><td>${esc(l.trailer||'–')}</td><td>${esc(l.seal||'–')}</td><td>${esc(l.temp||'–')}</td><td>${r.pre.p}/${r.pre.t}${r.pre.f?' ✗'+r.pre.f:''}</td><td>${r.qa.p}/${r.qa.t}${r.qa.f?' ✗'+r.qa.f:''}</td><td>${chip(r.all)}</td></tr>`).join('')}
  <tr><td colspan="3"><b>Total</b></td><td><b>${fnum(st.tare)}</b></td><td><b>${fnum(st.gross)}</b></td><td colspan="6"></td></tr></tbody></table>
  <h2>Findings</h2>${fails.length?`<table><thead><tr><th>Container</th><th>Checklist</th><th>Item</th><th>Note</th></tr></thead><tbody>${fails.map(f=>`<tr><td><b>${esc(f.k.serial)}</b></td><td>${f.n}</td><td>${esc(f.t)}</td><td>${esc(f.note||'–')}</td></tr>`).join('')}</tbody></table>`:'<p>No failed check was recorded for this shipment.</p>'}
+ ${ks.some(x=>x.l.backload)?`<h2>Backload</h2><table><thead><tr><th>Container</th><th>Return date</th><th>Condition</th><th>Cargo returned</th><th>Remarks</th></tr></thead><tbody>${ks.map(({l,k})=>`<tr><td><b>${esc(k.serial)}</b></td><td>${l.backload?dmy(l.backload.date):'Not yet returned'}</td><td>${esc(l.backload?.cond||'–')}</td><td>${esc(l.backload?.items||'–')}</td><td>${esc(l.backload?.remarks||'–')}</td></tr>`).join('')}</tbody></table>`:''}
  ${s.remarks?`<h2>Remarks</h2><p>${esc(s.remarks)}</p>`:''}
  <div class="sign"><div>Prepared by${by?': '+esc(by):''}</div><div>QA / QC officer</div><div>Approved by</div></div>
  <div class="ft">Generated ${dmyT(new Date().toISOString())}</div></div>
@@ -863,7 +883,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
   case 'cxk':{const k=cById(id);if(!k)break;if(!k.cancelled){if(activeLine(k.id)){toast('Release this container from its open shipment first');break}if(!await ask('Cancel '+k.serial+'?','Cancel container'))break}
    const t=Object.assign({},k,{cancelled:!k.cancelled}),bad=hireProblem(DB.containers,t);if(bad&&k.cancelled){toast(bad,5000);break}k.cancelled=!k.cancelled;save();rerender();autoPublish();break}
   case 'kphotos':galleryOpen=id;kPhotos(id);break;
-  case 'addph':pickPhotos({cid:b.dataset.cid,lid:b.dataset.lid||''});break;
+  case 'addph':pickPhotos({cid:b.dataset.cid,lid:b.dataset.lid||'',kind:b.dataset.kind||''});break;
   case 'view':lightbox(id);break;
   case 'delph':await delPhoto(id);break;
   case 'check':checkPhotos();break;
@@ -882,11 +902,13 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
   case 'reserve':reserveDlg();break;
   case 'rel':{const s=sById(curShip),l=s.lines.find(x=>x.id===id);if(l&&await ask('Release this container from the shipment? Its checklists for this shipment will be lost (photos stay with the container).','Release')){s.lines=s.lines.filter(x=>x.id!==id);save();rerender()}break}
   case 'line':lineDlg(id);break;
+  case 'back-load':backDlg(id);break;
+  case 'unback':{const a3=lineById(id);if(!a3)break;if(activeLine(a3.l.cid)){toast('This container is already reserved again, so the backload cannot be undone',5000);break}delete a3.l.backload;save();closeM();rerender();break}
   case 'lineDone':lineOpen=null;closeM();rerender();break;
   case 'ck':{const a2=lineById(lineOpen);if(!a2)break;const m=a2.l[b.dataset.k];m[b.dataset.i]=m[b.dataset.i]===b.dataset.v?'':b.dataset.v;save();lineDlg(lineOpen,true);break}
   case 'fromgal':galleryPick(b.dataset.lid);break;
-  case 'closeship':{const s=sById(curShip),t=shipStats(s);if(await ask(t.pend?t.pend+' container(s) still have unfinished checklists. Close the shipment anyway? The containers become available again.':'Close this shipment? The containers become available again.','Close shipment')){s.status='closed';s.closedAt=new Date().toISOString();save();rerender()}break}
-  case 'reopen':{const s=sById(curShip),clash=s.lines.filter(l=>activeLine(l.cid)).map(l=>(cById(l.cid)||{}).serial);if(clash.length){toast('Cannot reopen: '+clash.join(', ')+' reserved elsewhere',5000);break}s.status='open';save();rerender();break}
+  case 'closeship':{const s=sById(curShip),t=shipStats(s);if(await ask((s.lines.some(l=>l.loaded&&!l.backload)?s.lines.filter(l=>l.loaded&&!l.backload).length+' loaded container(s) are not backloaded yet. ':'')+(t.pend?t.pend+' container(s) still have unfinished checklists. ':'')+'Close this shipment? All its containers become available again.','Close shipment')){s.status='closed';s.closedAt=new Date().toISOString();save();rerender()}break}
+  case 'reopen':{const s=sById(curShip),clash=s.lines.filter(l=>!l.backload&&activeLine(l.cid)).map(l=>(cById(l.cid)||{}).serial);if(clash.length){toast('Cannot reopen: '+clash.join(', ')+' reserved elsewhere',5000);break}s.status='open';save();rerender();break}
   case 'report':reportDlg();break;
   case 'repprint':{const f=$('#rep');f.contentWindow.focus();f.contentWindow.print();break}
   case 'repdl':{const s=sById(curShip),x=document.createElement('a');x.href=URL.createObjectURL(new Blob([repHtml],{type:'text/html'}));x.download=('shipment-report-'+shipName(s)+'-'+todayISO()+'.html').replace(/[^\w.\-]+/g,'_');x.click();break}
@@ -911,7 +933,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
   case 'chgconn':if(await ask('Connect this device to a different repository? You will be logged out.','Continue')){await wipeLocal();showAuth('conn')}break;
   case 'restore':$('#restoreIn').click();break;
  }}catch(err){toast('⚠ '+err.message,5000)}});
-document.addEventListener('close',e=>{if(e.target.id==='dlg'){lineOpen=null;galleryOpen=null}},true);
+document.addEventListener('close',e=>{if(e.target.id==='dlg'){backOpen=null;lineOpen=null;galleryOpen=null}},true);
 
 boot();
 if('serviceWorker' in navigator&&location.protocol.startsWith('http')){navigator.serviceWorker.register('sw.js').catch(()=>{})}
