@@ -283,7 +283,7 @@ function importContainers(){const f=document.createElement('input');f.type='file
  const note=r.skip.length?` ${r.skip.length} row(s) skipped. ${r.skip.slice(0,5).join('; ')}`:'';
  if(!r.add.length&&!r.upd.length)return toast('Nothing to import.'+note,8000);
  if(!await ask(`Add ${r.add.length} new and update ${r.upd.length} existing container(s)?${note}`,'Import'))return;
- DB.containers=r.list;save();rerender();toast('Containers imported')};f.click()}
+ DB.containers=r.list;save();rerender();autoPublish();toast('Containers imported')};f.click()}
 function vCont(){
  let L=DB.containers.slice();const q=ncmp(kQ),qq=kQ.trim().toLowerCase();
  if(kFilter==='cancelled')L=L.filter(k=>k.cancelled);else L=L.filter(k=>!k.cancelled);
@@ -801,10 +801,11 @@ $('#loginF').onsubmit=async e=>{e.preventDefault();$('#aMsg').textContent='Check
   if($('#lKeep').checked)await IDB.set('remember',{id:u.id,wk:u.wk,key}).catch(()=>{});else await IDB.del('remember');
   $('#lPw').value='';enter()}
  catch(err){$('#aMsg').textContent=err.message}};
-$('#setupF').onsubmit=async e=>{e.preventDefault();const name=$('#sName').value.trim(),pw=$('#suPw').value,tok=$('#suTok').value.trim();
+let settingUp=false;
+$('#setupF').onsubmit=async e=>{e.preventDefault();if(settingUp)return;const name=$('#sName').value.trim(),pw=$('#suPw').value,tok=$('#suTok').value.trim();
  const say=t=>$('#aMsg').textContent=t;
  if(!name)return say('Enter your name.');if(pw.length<8||pw!==$('#suPw2').value)return say('The passwords must match and have at least 8 characters.');if(!tok)return say('Paste a GitHub key that can write to this repository.');
- try{say('Creating…');await useDek(rnd(32));const salt=rnd(16),id=await nameId(name);
+ settingUp=true;try{say('Creating…');await useDek(rnd(32));const salt=rnd(16),id=await nameId(name);
   const entry={id,salt:b64(salt),wk:await sealStr(await kekOf(pw,salt),SYNC.raw)};
   DB.users=[{id,name,role:'admin'}];DB.settings={...(DB.settings||{}),token:tok};
   PHOTOS.forEach(p=>{if(p.blob)p.pending=true});
@@ -812,7 +813,8 @@ $('#setupF').onsubmit=async e=>{e.preventDefault();const name=$('#sName').value.
   SYNC.usha=r1.sha;SYNC.me={id,name,role:'admin',wk:entry.wk};const snap=snapshot();
   const r2=await dPut('data.json',te.encode(await encState(snap)),null,'Init');if(!r2.ok)throw new Error('data.json already exists.');
   SYNC.base=clone(snap);SYNC.sha=r2.sha;await IDB.set('remember',{id,wk:entry.wk,key:await kekOf(pw,salt)}).catch(()=>{});localSave();enter()}
- catch(err){say(err.message)}};
+ catch(err){say(err.message)}
+ finally{settingUp=false}};
 
 /* ---- menu, users, password, log out ---- */
 async function clearAll(){
