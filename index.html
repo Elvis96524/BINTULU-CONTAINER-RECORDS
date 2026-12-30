@@ -528,7 +528,7 @@ function backDlg(lid){const a=lineById(lid);if(!a)return;const {l}=a,b=l.backloa
   if(!date)return $('#bkErr').textContent='Enter the return date as day/month/year.';
   if(now.l.loadDate&&date<now.l.loadDate)return $('#bkErr').textContent='The return date is before the loading date.';
   now.l.backload={date,cond:$('#bkCond').value,items:$('#bkItems').value.trim(),remarks:$('#bkRem').value.trim()};
-  const kk=cById(now.l.cid),b2=now.l.backload;if(kk&&b2.cond!=='Good'){kk.repair=true;kk.repairNote=[b2.cond,b2.remarks].filter(Boolean).join(': ')}save();closeM();rerender();toast('Backload saved. The container is available again.')}}
+  const kk=cById(now.l.cid),b2=now.l.backload;if(kk&&b2.cond!=='Good'){kk.repair=true;kk.repairNote=[b2.cond,b2.remarks].filter(Boolean).join(': ')}save();autoPublish();closeM();rerender();toast('Backload saved. The container is available again.')}}
 
 /* ---------- shipment report ---------- */
 function dataURL(blob){return new Promise(ok=>{const r=new FileReader();r.onload=()=>ok(r.result);r.readAsDataURL(blob)})}
@@ -624,7 +624,7 @@ function readLists(txt,old){const map=new Map(old.map(i=>[(i.r?'[R] ':'')+i.t,i.
 let pubT=null,pubBusy=false;
 function autoPublish(){const c=CFG();if(!c.repo||!c.token||!c.pw)return;clearTimeout(pubT);pubT=setTimeout(()=>publish(false),2500)}
 async function publish(loud){const c=CFG();if(!c.repo||!c.token||!c.pw)return toast('Fill in the transfer settings first');if(pubBusy)return;pubBusy=true;
- try{const list=DB.containers.map(k=>({crId:k.id,serial:k.serial,type:k.type,unit:k.unit,l:k.l,w:k.w,h:k.h,tare:k.tare,gross:k.gross,expiry:k.expiry,own:k.own,coc:!!k.coc,mpi:!!k.mpi,onHire:k.onHire||'',offHire:k.offHire||'',cancelled:!!k.cancelled}));
+ try{const list=DB.containers.map(k=>({crId:k.id,serial:k.serial,type:k.type,unit:k.unit,l:k.l,w:k.w,h:k.h,tare:k.tare,gross:k.gross,expiry:k.expiry,own:k.own,coc:!!k.coc,mpi:!!k.mpi,onHire:k.onHire||'',offHire:k.offHire||'',cancelled:!!k.cancelled,repair:!!k.repair,repairNote:k.repairNote||''}));
   const f=await seal(JSON.stringify({v:1,at:new Date().toISOString(),containers:list}),c.pw);
   await ghPut('containers.json',JSON.stringify(f),'Container list');PUB={at:new Date().toISOString(),err:'',n:list.length};if(loud)toast('Container list sent to the tracker')}
  catch(e){PUB.err=e.message;if(loud)toast('⚠ '+e.message,6000)}
